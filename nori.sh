@@ -46,13 +46,22 @@ hash_pw() {
     done
     die "can't hash the password (no perl or busybox mkpasswd)"
 }
-if [ "$RESUME" = 0 ] && [ -z "$SSH_KEY$PASSWORD" ]; then
-    [ -t 0 ] || usage
-    printf 'Root SSH public key (Enter to skip): '; IFS= read -r SSH_KEY || SSH_KEY=
-    printf 'Root password (Enter to skip): '; IFS= read -r PASSWORD || PASSWORD=
-    [ -n "$SSH_KEY$PASSWORD" ] || die "give an SSH key, a password or both"
-fi
-case $SSH_KEY in ""|ssh-*|ecdsa-*|sk-*) ;; *) die "that isn't an SSH public key (ssh-ed25519 AAAA...)" ;; esac
+ASK=0; [ "$RESUME" = 1 ] || [ -n "$SSH_KEY$PASSWORD" ] || { [ -t 0 ] || usage; ASK=1; }
+# with or without quotes alike: surrounding spaces and one pair of quotes come off
+unq() {
+    _v=$(printf '%s' "$1" | sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//')
+    case $_v in \"*\"|\'*\') _v=${_v#?}; _v=${_v%?} ;; esac
+    printf '%s' "$_v"
+}
+[ "$ASK" = 0 ] || { printf 'New SSH key (e.g. ssh-ed25519 AAAA..., Enter to skip): '; IFS= read -r SSH_KEY || SSH_KEY=; }
+SSH_KEY=$(unq "$SSH_KEY")
+case $SSH_KEY in
+    ""|ssh-*|ecdsa-*|sk-*) ;;
+    *) die "that isn't an SSH public key (it starts like ssh-ed25519 AAAA...)" ;;
+esac
+[ "$ASK" = 0 ] || { printf 'New password (e.g. Xk9#mP2q, Enter to skip): '; IFS= read -r PASSWORD || PASSWORD=; }
+PASSWORD=$(unq "$PASSWORD")
+[ "$ASK" = 0 ] || [ -n "$SSH_KEY$PASSWORD" ] || die "give an SSH key, a password or both"
 [ -z "$PASSWORD" ] || PW_HASH=$(hash_pw "$PASSWORD")
 PASSWORD=
 [ -n "$SSH_KEY$PW_HASH" ] || usage
