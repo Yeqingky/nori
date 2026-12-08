@@ -12,7 +12,7 @@
 ## 用法
 
 ```bash
-curl -LO https://github.com/Yeqingky/nori/raw/main/nori.sh && sh nori.sh
+curl -LO https://raw.githubusercontent.com/Yeqingky/nori/main/nori.sh && sh nori.sh
 ```
 
 选项: `--ssh-key KEY|URL` `--password PASS` `--net dhcp|static` (默认 static) `--tz ZONE` (默认: IP 所属时区, 否则 UTC) `--cn` (中国镜像). 两者都未提供时, nori 会询问密钥和 password. KEY 原样写入 `authorized_keys`; URL 只抓取一次 (超时 5 秒, 不重试), 响应中每个非空且非注释行都必须是有效公钥.
