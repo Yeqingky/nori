@@ -1,6 +1,6 @@
 #!/bin/sh
 # nori: install a minimal Debian 13 over this machine, from a rescue system in RAM.
-#   sh nori.sh [--ssh-key KEY] [--password PASS] [--net dhcp|static] [--tz ZONE]
+#   sh nori.sh [--ssh-key KEY] [--password PASS] [--net dhcp|static] [--tz ZONE] [--cn]
 set -eu
 
 SUITE=trixie
@@ -8,7 +8,7 @@ MIRROR=http://deb.debian.org/debian
 ALPINE=https://dl-cdn.alpinelinux.org/alpine/latest-stable
 
 usage() {
-    echo "Usage: $0 [--ssh-key <public-key>] [--password <password>] [--net dhcp|static] [--tz ZONE]" >&2
+    echo "Usage: $0 [--ssh-key <public-key>] [--password <password>] [--net dhcp|static] [--tz ZONE] [--cn]" >&2
     exit 1
 }
 die() { echo "nori: $*" >&2; exit 1; }
@@ -17,10 +17,11 @@ step() {
     echo "nori: $_t $*"; [ "$RESUME" = 0 ] || echo "nori: $*" > /dev/console 2>/dev/null || true
 }
 
-SSH_KEY= PASSWORD= PW_HASH= NET_MODE= TZ_NAME= RESUME=0 DISK= USE_UEFI=
+SSH_KEY= PASSWORD= PW_HASH= NET_MODE= TZ_NAME= RESUME=0 CN=0 DISK= USE_UEFI=
 while [ $# -gt 0 ]; do
     case $1 in
         --resume) RESUME=1; shift; continue ;;  # in the rescue
+        --cn) CN=1; shift; continue ;;
     esac
     [ $# -ge 2 ] || usage
     case $1:$2 in
@@ -33,6 +34,8 @@ while [ $# -gt 0 ]; do
     shift 2
 done
 [ "$RESUME" = 0 ] || . /root/nori.env
+# --cn: mainland China mirrors, as dl-cdn.alpinelinux.org and deb.debian.org are often cut off from there
+[ "$CN" = 0 ] || { MIRROR=http://mirrors.aliyun.com/debian; ALPINE=https://mirrors.aliyun.com/alpine/latest-stable; }
 
 # SHA-512 crypt: only the hash is kept
 hash_pw() {
@@ -652,7 +655,7 @@ RC
         "${PORT:-22}" "$_l" "$_w" > "$S/etc/ssh/sshd_config"
     rm -f "$S/dev/console"; mknod -m 600 "$S/dev/console" c 5 1
     cp "$0" "$S/root/nori.sh"
-    for v in SSH_KEY PW_HASH NET_MODE TZ_NAME DISK USE_UEFI; do
+    for v in SSH_KEY PW_HASH NET_MODE TZ_NAME CN DISK USE_UEFI; do
         eval "_v=\${$v:-}"; printf '%s=%s\n' "$v" "$(q "$_v")"
     done > "$S/root/nori.env"
 
