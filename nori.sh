@@ -1,6 +1,6 @@
 #!/bin/sh
 # nori: install a minimal Debian 13 over this machine, from a rescue system in RAM.
-#   sh nori.sh [--ssh-key KEY] [--password PASS] [--net dhcp|static] [--tz ZONE] [--cn]
+#   sh nori.sh [--ssh-key KEY|URL] [--password PASS] [--net dhcp|static] [--tz ZONE] [--cn]
 set -eu
 
 SUITE=trixie
@@ -8,10 +8,40 @@ MIRROR=http://deb.debian.org/debian
 ALPINE=https://dl-cdn.alpinelinux.org/alpine/latest-stable
 
 usage() {
-    echo "Usage: $0 [--ssh-key <public-key>] [--password <password>] [--net dhcp|static] [--tz ZONE] [--cn]" >&2
+    echo "Usage: $0 [--ssh-key <public-key|URL>] [--password <password>] [--net dhcp|static] [--tz ZONE] [--cn]" >&2
     exit 1
 }
 die() { echo "nori: $*" >&2; exit 1; }
+# URL fetch to stdout; get() saves it to a file
+fetch() {  # URL [max-seconds] [curl-retries]
+    _mt=${2:-600}
+    if command -v curl >/dev/null; then
+        if [ "${3:-0}" -gt 0 ]; then curl -fsSL --retry "$3" --connect-timeout 5 --max-time "$_mt" "$1"
+        else curl -fsSL --connect-timeout 5 --max-time "$_mt" "$1"; fi
+    elif command -v wget >/dev/null; then wget -q -T "$_mt" -O- "$1"
+    else die "install curl or wget first"; fi || die "could not fetch $1"
+}
+get() { fetch "$1" 600 3 > "$2"; }
+# every non-blank, non-comment line must be TYPE BASE64 [COMMENT]
+check_keys() {
+    _n=0
+    while IFS= read -r _l || [ -n "$_l" ]; do
+        _n=$((_n + 1))
+        _l=${_l#"${_l%%[![:space:]]*}"}
+        _l=${_l%"${_l##*[![:space:]]}"}
+        case $_l in ""|\#*) continue ;; esac
+        _t=${_l%%[[:space:]]*}
+        case $_t in ssh-*|ecdsa-*|sk-*) ;; *) die "key line $_n: not an SSH public key" ;; esac
+        _r=${_l#"$_t"}
+        _r=${_r#"${_r%%[![:space:]]*}"}
+        _b=${_r%%[[:space:]]*}
+        case $_b in ""|*[!A-Za-z0-9+/=]*) die "key line $_n: the key blob isn't base64" ;; esac
+        _e=$(printf '%s' "$_b" | base64 -d 2>/dev/null | dd bs=1 skip=4 count="${#_t}" 2>/dev/null)
+        [ "$_e" = "$_t" ] || die "key line $_n: the blob doesn't encode a $_t key"
+    done <<EOF
+$SSH_KEY
+EOF
+}
 step() {
     _t=$(date +%T); [ "$RESUME" = 0 ] || _t="$_t +$(cut -d' ' -f1 /proc/uptime)s"
     echo "nori: $_t $*"; [ "$RESUME" = 0 ] || echo "nori: $*" > /dev/console 2>/dev/null || true
@@ -59,9 +89,15 @@ unq() {
 [ "$ASK" = 0 ] || { printf 'New SSH key (e.g. ssh-ed25519 AAAA..., Enter to skip): '; IFS= read -r SSH_KEY || SSH_KEY=; }
 SSH_KEY=$(unq "$SSH_KEY")
 case $SSH_KEY in
-    ""|ssh-*|ecdsa-*|sk-*) ;;
-    *) die "that isn't an SSH public key (it starts like ssh-ed25519 AAAA...)" ;;
+    http://*|https://*)
+        case $SSH_KEY in http://*) echo "nori: warning: the key list is fetched over plain HTTP" >&2 ;; esac
+        SSH_KEY=$(fetch "$SSH_KEY" 5)
+        [ -n "$SSH_KEY" ] || die "the key list at that URL is empty"
+        [ "${#SSH_KEY}" -le 65536 ] || die "the key list at that URL is larger than 64 KiB"
+        ;;
 esac
+SSH_KEY=$(printf '%s' "$SSH_KEY" | tr -d '\r')
+[ -z "$SSH_KEY" ] || check_keys
 [ "$ASK" = 0 ] || { printf 'New password (e.g. Xk9#mP2q, Enter to skip): '; IFS= read -r PASSWORD || PASSWORD=; }
 PASSWORD=$(unq "$PASSWORD")
 [ "$ASK" = 0 ] || [ -n "$SSH_KEY$PASSWORD" ] || die "give an SSH key, a password or both"
@@ -570,10 +606,6 @@ takeover() {
     while [ "${#p}" -gt 12 ]; do [ ! -e "$p/driver/module" ] || { m=$(readlink -f "$p/driver/module"); NM="${m##*/} $NM"; }; p=${p%/*}; done
     NS=$(awk '$1 == "nameserver" && $2 !~ /^(127\.|::1$)/ && !s[$2]++ {printf "%s ", $2}' /run/systemd/resolve/resolv.conf /etc/resolv.conf 2>/dev/null || true)
     PORT=$(sshd -T 2>/dev/null | awk '$1 == "port" {print $2; exit}' || true)
-    get() {
-        if command -v curl >/dev/null; then curl -fsSL --retry 3 -o "$2" "$1"
-        elif command -v wget >/dev/null; then wget -q -O "$2" "$1"; else die "install curl or wget first"; fi || die "could not fetch $1"
-    }
 
     step "building the rescue system"
     mkdir -p "$S"
